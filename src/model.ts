@@ -190,6 +190,64 @@ export interface Fitting {
   adjustments: Array<{ part: string; delta: number; comment: string }>;
   by: string;
   at: number;
+  group?: string;
+  segment?: string;
+}
+
+export type GroupSegmentKind = 'solo' | 'joint';
+export type GroupSegmentState = 'planned' | 'done' | 'cancelled';
+export type FittingGroupState = 'planned' | 'partial' | 'completed' | 'cancelled';
+
+export interface GroupGarmentRef {
+  order: string;
+  garment: number;
+}
+
+export interface GroupMember {
+  id: string;
+  order: string;
+  accessible: boolean;
+  visit: string;
+}
+
+export interface SegmentMove {
+  at: number;
+  actor: string;
+  reason: string;
+  via: 'move' | 'join';
+  from: { bay: string; person: string; starts: number; ends: number };
+  to: { bay: string; person: string; starts: number; ends: number };
+  replacedVisit: string | null;
+}
+
+export interface GroupSegment {
+  id: string;
+  kind: GroupSegmentKind;
+  title: string;
+  memberIds: string[];
+  garments: GroupGarmentRef[];
+  bay: string;
+  person: string;
+  starts: number;
+  ends: number;
+  accessible: boolean;
+  state: GroupSegmentState;
+  visit: string | null;
+  reason: string | null;
+  moves: SegmentMove[];
+}
+
+export interface FittingGroup {
+  id: string;
+  location: string;
+  title: string;
+  person: string;
+  state: FittingGroupState;
+  revision: number;
+  createdAt: number;
+  updatedAt: number;
+  members: GroupMember[];
+  segments: GroupSegment[];
 }
 
 export interface Checkpoint {
@@ -260,6 +318,7 @@ export interface Tables {
   bays: Bay;
   shifts: Shift;
   appointments: Appointment;
+  groups: FittingGroup;
   tickets: WorkTicket;
   fittings: Fitting;
   checks: Checkpoint;

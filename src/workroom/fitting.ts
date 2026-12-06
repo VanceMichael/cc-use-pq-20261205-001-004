@@ -5,6 +5,7 @@ import {acceptedQuote, orderFor} from '../orders/commitments.js';
 import {readProfile} from '../orders/specification.js';
 import {requireClear} from './interventions.js';
 import {checkMaker, createTicket, garmentNumber, workFor} from './cutting.js';
+import {segmentFittingContext} from '../calendar/group.js';
 
 export function rounds(store:Ledger, order:Order, garment:number) {
   return store.list('fittings',order.id).filter(r=>r.garment===garment).sort((a,b)=>a.round-b.round);
@@ -23,18 +24,34 @@ function adjustments(raw: unknown, allowed:string[]) {
 
 export function recordFitting(store:Ledger,ctx:Context,raw:unknown,staff:ReadonlyMap<string,Actor>) {
   role(ctx.actor,'fitter','manager');
-  const d=object(raw,['id','order','slot','garment','profile','outcome','adjustments'],['ticket','assigned']);
+  const d=object(raw,['id','order','slot','garment','profile','outcome','adjustments'],
+    ['ticket','assigned','group','segment']);
   const order=orderFor(store,ctx,d.order);
   requireThat(order.state==='assembly'||order.state==='fitting','fitting-stage','当前不能试身');
   const quote=acceptedQuote(store,order);
   const garment=garmentNumber(d.garment,quote.quantity);
   requireClear(store,order.id,garment,'fitting');
   const slot=store.get('appointments',key(d.slot,'试身预约'));
-  requireThat(slot.order===order.id && slot.type==='fitting' && slot.state==='checked-in',
-    'fitting-visit','须是这张订单已到店的试身预约');
-  requireThat(slot.person===ctx.actor.id || ctx.actor.role==='manager','fitting-staff','须由现场试身人员登记',403);
+  const linked = d.segment===undefined ? null
+    : segmentFittingContext(store,{group:d.group,segment:d.segment,order:order.id,garment,slot:d.slot});
+  if (linked) {
+    // 共同环节由一张共享资源块承载多位顾客：允许使用环节锚点预约登记，
+    // 但衣件与成员范围已由 segmentFittingContext 核对。
+    requireThat(slot.type==='fitting','fitting-visit','须是试身预约');
+    requireThat(slot.id===linked.segment.visit || slot.order===order.id,
+      'segment-slot','关联试身须使用环节锚点预约或本人到店预约');
+    requireThat(ctx.actor.role==='manager'||ctx.actor.id===linked.segment.person||ctx.actor.id===slot.person,
+      'fitting-staff','须由现场试身人员登记',403);
+  } else {
+    requireThat(slot.order===order.id && slot.type==='fitting' && slot.state==='checked-in',
+      'fitting-visit','须是这张订单已到店的试身预约');
+    requireThat(slot.person===ctx.actor.id || ctx.actor.role==='manager','fitting-staff','须由现场试身人员登记',403);
+  }
   const previous=rounds(store,order,garment);
-  requireThat(!previous.some(x=>x.slot===slot.id),'fitting-repeat','本预约已登记该件试穿');
+  requireThat(linked
+      ? !previous.some(x=>x.segment===linked.segment.id)
+      : !previous.some(x=>x.slot===slot.id),
+    'fitting-repeat', linked ? '本环节已登记该件试穿' : '本预约已登记该件试穿');
   const related=workFor(store,order.id,garment);
   requireThat(related.some(t=>t.phase==='assembly' && t.state==='done'), 'assembly-needed','该件尚未完成组装');
   requireThat(related.every(t=>t.state==='done') && !related.some(t=>t.phase==='finish'),
@@ -46,7 +63,8 @@ export function recordFitting(store:Ledger,ctx:Context,raw:unknown,staff:Readonl
   requireThat((outcome==='adjust')===Boolean(changes.length),'fitting-result','结论与部位修整记录不一致',400);
   const row:Fitting={
     id:key(d.id,'试身记录'),order:order.id,garment,slot:slot.id,round:previous.length+1,
-    outcome,profile:profile.id,adjustments:changes,by:ctx.actor.id,at:ctx.at
+    outcome,profile:profile.id,adjustments:changes,by:ctx.actor.id,at:ctx.at,
+    ...(linked ? {group:linked.group.id,segment:linked.segment.id} : {})
   };
   let ticket=null;
   if (outcome==='adjust') {

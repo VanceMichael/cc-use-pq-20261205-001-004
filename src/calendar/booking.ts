@@ -2,7 +2,8 @@ import type {Actor, Appointment, Bay, Context, Order, Shift, SlotType} from '../
 import {activities} from '../model.js';
 import type {Ledger} from '../ledger.js';
 import {atLocation, boolean, choice, key, list, number, object, overlap, requireThat, role, text, time, unique} from '../input.js';
-import {acceptedQuote, orderFor} from '../orders/commitments.js';
+import {orderFor} from '../orders/commitments.js';
+import {scheduleProblems, activeSegmentRows} from './occupancy.js';
 
 export function registerBay(store:Ledger, ctx:Context, raw:unknown) {
   role(ctx.actor,'manager');
@@ -40,54 +41,6 @@ export function shift(store:Ledger, ctx:Context, raw:unknown, staff:ReadonlyMap<
     'shift-overlap','该员工已有相交班次');
   const row:Shift={id:key(d.id,'班次'),person,location,starts,ends,can};
   return store.insert('shifts',row,person);
-}
-
-function active(row: Appointment) {
-  return row.state==='booked'||row.state==='checked-in';
-}
-
-function transitionAllowed(order:Order,type:SlotType) {
-  if (type==='measure') return order.state==='intake';
-  if (type==='collection') return order.state==='ready';
-  return ['assembly','fitting'].includes(order.state);
-}
-
-function scheduleProblems(store:Ledger, order:Order, at:number, choice:Pick<Appointment,
-  'id'|'bay'|'person'|'starts'|'ends'|'type'|'accessible'>) {
-  const {bay,person,starts,ends,type,accessible}=choice;
-  const space=store.find('bays',bay);
-  const problems:string[]=[];
-  if (!transitionAllowed(order,type)) problems.push('stage');
-  if (starts<at || ends<=starts) problems.push('time');
-  if (!space || space.location!==order.location || !space.supported.includes(type)) {
-    problems.push('bay');
-  } else {
-    if (space.paused) problems.push('bay-paused');
-    if (accessible && !space.accessible) problems.push('access');
-    if (starts<space.opens || ends>space.closes) problems.push('outside-opening');
-    const length=(ends-starts)/60;
-    if (length<space.minMinutes || length>space.maxMinutes) problems.push('length');
-  }
-  if (!store.list('shifts',person).some(r=>r.location===order.location&&r.can.includes(type)&&r.starts<=starts&&r.ends>=ends)) {
-    problems.push('shift');
-  }
-  if (type!=='measure' && order.quote) {
-    const pattern=store.get('patterns',acceptedQuote(store,order).pattern);
-    const minimum=type==='collection'?pattern.collectionMinutes:pattern.preparationMinutes;
-    if (ends-starts<minimum*60) problems.push('pattern-duration');
-    if (order.promisedAt!==null&&ends>order.promisedAt) problems.push('promise');
-  }
-  for (const appointment of store.list('appointments')) {
-    if (!active(appointment) || appointment.id===choice.id) continue;
-    if (appointment.order===order.id && appointment.type===type) {
-      problems.push('order-slot');
-    }
-    const blockedThrough=appointment.state==='checked-in' ? 4102444801 : appointment.ends;
-    if (!overlap(starts,ends,appointment.starts,blockedThrough)) continue;
-    if (appointment.bay===bay) problems.push('bay-conflict');
-    if (appointment.person===person) problems.push('person-conflict');
-  }
-  return [...new Set(problems)];
 }
 
 export function book(store:Ledger, ctx:Context, raw:unknown) {
@@ -166,7 +119,11 @@ export function suspendBay(store:Ledger, ctx:Context, raw:unknown) {
   requireThat(!paused||!store.list('appointments').some(r=>r.bay===bay.id&&r.state==='checked-in'),
     'bay-occupied','房间实际有人，须先结束服务');
   const affected=store.list('appointments').filter(r=>r.bay===bay.id&&r.state==='booked'&&r.ends>ctx.at);
-  return {bay:store.update('bays',{...bay,paused}),reason,affected:affected.map(r=>r.id)};
+  const affectedSegments=activeSegmentRows(store)
+    .filter(({segment})=>segment.bay===bay.id&&segment.ends>ctx.at)
+    .map(({group,segment})=>({group:group.id,segment:segment.id,kind:segment.kind}));
+  return {bay:store.update('bays',{...bay,paused}),reason,
+    affected:affected.map(r=>r.id),affectedSegments};
 }
 
 export function slots(store:Ledger, order:Order, at:number, raw:unknown) {

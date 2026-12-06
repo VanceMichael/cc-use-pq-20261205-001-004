@@ -7,6 +7,7 @@ import {currentCheck, rounds} from '../workroom/fitting.js';
 import {workFor} from '../workroom/cutting.js';
 import {pieceCost, usablePiece} from '../stock/intervals.js';
 import {pending} from '../workroom/interventions.js';
+import {groupGarmentLink} from '../calendar/group.js';
 import {requireThat} from '../input.js';
 
 export function quoteView(store:Ledger, order:Order, at:number) {
@@ -53,7 +54,8 @@ function garmentProgress(store:Ledger, order:Order, quote:Quote, garment:number)
     tickets:tickets.map(t=>({id:t.id,assigned:t.assigned,phase:t.phase,state:t.state,parts:t.changes,previous:t.previous})),
     fittings:fittings.map(f=>({id:f.id,slot:f.slot,result:f.outcome,round:f.round,at:f.at})),
     additionalFittings:Math.max(fittings.at(-1)?.outcome==='pass'?0:1,pattern.fittings-fittings.length),
-    check:check?{id:check.id,result:check.result,ticket:check.ticket,issues:check.issues}:null
+    check:check?{id:check.id,result:check.result,ticket:check.ticket,issues:check.issues}:null,
+    groupSegment:groupGarmentLink(store,order.id,garment)
   };
 }
 

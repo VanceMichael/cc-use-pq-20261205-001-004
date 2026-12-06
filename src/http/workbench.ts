@@ -7,6 +7,7 @@ import {patternHistory, profileHistory, registerPattern, retirePattern, saveMeas
 import {noteDefect, registerRoll, retireRoll, setRollHold, stockView} from '../stock/intervals.js';
 import {utilisation} from '../calendar/workload.js';
 import {book, checkIn, closeSlot, registerBay, shift, slots, suspendBay} from '../calendar/booking.js';
+import {groupCreate, groupFinish, groupJoin, groupList, groupMove, groupSegmentCancel, groupSlots, groupView, groupGarmentLink} from '../calendar/group.js';
 import {cut, finishTicket, reassignTicket, startTicket} from '../workroom/cutting.js';
 import {issueFinish, recordCheck, recordFitting} from '../workroom/fitting.js';
 import {collectMoney, refundMoney} from '../handoff/money.js';
@@ -108,6 +109,29 @@ export class Workbench {
       case 'visit-close': {
         const r=closeSlot(db,ctx,raw);
         return {subject:r.order,result:r,audit:{visit:r.id,state:r.state,reason:r.reason}};
+      }
+      case 'group-create': {
+        const r=groupCreate(db,ctx,raw,this.staff);
+        return {subject:r.id,result:r,audit:{location:r.location,members:r.members.length,segments:r.segments.length,revision:r.revision}};
+      }
+      case 'group-move': {
+        const r=groupMove(db,ctx,raw);
+        return {subject:r.group.id,result:r,audit:{segment:r.segment.id,bay:r.segment.bay,
+          starts:r.segment.starts,ends:r.segment.ends,revision:r.group.revision}};
+      }
+      case 'group-join': {
+        const r=groupJoin(db,ctx,raw);
+        return {subject:r.group.id,result:r,audit:{visit:r.visit.id,bay:r.visit.bay,
+          person:r.visit.person,starts:r.visit.starts,ends:r.visit.ends,revision:r.group.revision}};
+      }
+      case 'group-segment-cancel': {
+        const r=groupSegmentCancel(db,ctx,raw);
+        return {subject:r.group.id,result:r,audit:{segment:r.segment.id,state:r.segment.state,revision:r.group.revision}};
+      }
+      case 'group-segment-finish': {
+        const r=groupFinish(db,ctx,raw);
+        return {subject:r.group.id,result:r,audit:{segment:r.segment.id,groupState:r.group.state,
+          evidence:r.evidence.length,revision:r.group.revision}};
       }
       case 'cut': {
         const r=cut(db,ctx,raw,this.staff);
@@ -217,6 +241,29 @@ export class Workbench {
       const now=Math.max(at,this.ledger.clock().clock);
       if (path[0]==='orders'&&path.length===3) {
         return this.orderRead(actor,this.order(actor,path[1]),path[2],query,now);
+      }
+      if (path[0]==='groups') {
+        role(actor,'desk','manager','fitter');
+        if (path.length===1) {
+          const location=key(query.get('location') ?? '', '门店');
+          atLocation(actor,location);
+          return groupList(this.ledger,location);
+        }
+        if (path.length===2) {
+          const view=groupView(this.ledger,path[1],now);
+          atLocation(actor,view.group.location);
+          return view;
+        }
+        if (path.length===3&&path[2]==='slots') {
+          const group=this.ledger.get('groups',key(path[1],'关联试身组'));
+          atLocation(actor,group.location);
+          return groupSlots(this.ledger,path[1],query.get('segment') ?? '',now,{
+            from:numeric(query,'from'),
+            until:numeric(query,'until'),
+            length:numeric(query,'length')
+          });
+        }
+        throw new Fault('unknown-view','关联组视图未登记',404);
       }
       if (path[0]==='patterns'&&path.length===2) {
         return patternHistory(this.ledger,key(path[1],'版型系列'));
